@@ -18,10 +18,6 @@ const worthy = parseConfig(
     domain: "worthy.jason0x43.dev",
     port: 3000,
     build: true,
-    env: {
-      NODE_ENV: "production",
-      DATABASE_PATH: "/data/data.db",
-    },
   },
   "/p",
 );
@@ -72,10 +68,6 @@ describe("renderService", () => {
           restart: "unless-stopped",
           user: "1000:1000",
           env_file: [{ path: ".env", required: false }],
-          environment: {
-            NODE_ENV: "production",
-            DATABASE_PATH: "/data/data.db",
-          },
           volumes: ["./data:/data"],
           security_opt: ["no-new-privileges:true"],
           cap_drop: ["ALL"],

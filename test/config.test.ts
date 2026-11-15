@@ -38,17 +38,15 @@ describe("parseConfig", () => {
         dockerfile: "Dockerfile",
         args: {},
       },
-      env: {},
       compose: {},
       dir: "/project",
     });
   });
 
-  test("accepts a build table, multiple domains, and stringifies env", () => {
+  test("accepts a build table and multiple domains", () => {
     const config = parse({
       domain: ["a.tmpdir.dev", "b.tmpdir.dev"],
       build: { context: "server", target: "prod", args: { VERSION: 2 } },
-      env: { PORT: 3000, DEBUG: false, NAME: "x" },
     });
     expect(config.domains).toEqual(["a.tmpdir.dev", "b.tmpdir.dev"]);
     expect(config.source).toEqual({
@@ -58,7 +56,6 @@ describe("parseConfig", () => {
       target: "prod",
       args: { VERSION: "2" },
     });
-    expect(config.env).toEqual({ PORT: "3000", DEBUG: "false", NAME: "x" });
   });
 
   test("static sites take no port", () => {
@@ -115,6 +112,18 @@ describe("parseConfig", () => {
 
   test("rejects unknown keys", () => {
     expect(errorOf({ ...base, prot: 3000 })).toContain('unknown key "prot"');
+  });
+
+  test("rejects [env] and compose environment settings", () => {
+    expect(errorOf({ ...base, env: { NODE_ENV: "production" } })).toContain(
+      "[env] is no longer supported",
+    );
+    const message = errorOf({
+      ...base,
+      compose: { environment: { A: "1" }, env_file: ["other.env"] },
+    });
+    expect(message).toContain("compose.environment is not allowed");
+    expect(message).toContain("compose.env_file is not allowed");
   });
 
   test("rejects published ports", () => {

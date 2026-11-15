@@ -59,9 +59,6 @@ build = true                      # or { context = "server", dockerfile = "Docke
 # root = "~/server"               # server config directory
 # hardened = true                 # read-only root filesystem, tmpfs /tmp
 
-[env]                             # non-secret environment
-NODE_ENV = "production"
-
 [compose]                         # merged into the generated service
 healthcheck = { test = ["CMD", "wget", "-qO-", "http://localhost:3000/health"] }
 
@@ -77,11 +74,11 @@ Every generated service:
 - logs with Docker's `local` driver, which rotates and compresses them (5 files of 20MB). Read them with `portal logs`, or with `docker compose logs` in `services/<name>`.
 - gets the client's IP in the `X-Real-IP` header, taken from Cloudflare's `CF-Connecting-IP`. `X-Forwarded-For` only ever holds the tunnel's address.
 
-`[compose]` can't publish ports, use named volumes, or mount paths outside the service directory. `portal.toml` validation rejects those settings.
+`[compose]` can't publish ports, use named volumes, mount paths outside the service directory, or set `environment` or `env_file`. `portal.toml` validation rejects those settings.
 
-### Secrets
+### Environment variables
 
-Secrets are kept only on the server, in `services/<name>/.env` (mode 600), which compose loads with `env_file`:
+`portal.toml` holds no environment variables. They're kept only on the server, in `services/<name>/.env` (mode 600), which compose loads with `env_file`:
 
 ```bash
 portal env set API_KEY=abc123
@@ -100,6 +97,10 @@ portal env unset API_KEY
 ```
 
 The second form reads the value from stdin, so it stays out of shell history. `env --show` lists values as well as keys. Changing a variable recreates the container; pass `--no-restart` to skip that.
+
+Defaults that are part of the app rather than the deployment, such as `NODE_ENV=production`, belong in its Dockerfile as `ENV` lines. Document the variables a service expects in its own repository, for example in a `.env.example` file, but keep their values out of it.
+
+The server is the only place these values live, so keep a copy of anything you can't regenerate.
 
 ### Other commands
 

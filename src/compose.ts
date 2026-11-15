@@ -40,7 +40,6 @@ export function renderService(config: Config): string {
     restart: "unless-stopped",
     user: DEFAULT_USER,
     env_file: [{ path: ".env", required: false }],
-    ...(Object.keys(config.env).length > 0 && { environment: config.env }),
     // Static sites have their content in the image and never write
     ...(!isStatic && { volumes: ["./data:/data"] }),
     security_opt: ["no-new-privileges:true"],

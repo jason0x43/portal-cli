@@ -54,10 +54,7 @@ export async function init(options: InitOptions) {
   if (!isStatic) {
     lines.push(
       "",
-      "# Non-secret environment, written into the generated compose file.",
-      "# Secrets live only on the server: portal env set KEY=value",
-      "[env]",
-      '# NODE_ENV = "production"',
+      "# Environment variables live only on the server: portal env set KEY=value",
       "",
       "# The service's data directory is mounted at /data and backed up.",
       "# Anything else here is merged into the generated compose service.",

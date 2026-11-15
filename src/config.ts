@@ -30,7 +30,6 @@ export interface Config {
   /** Server config directory on the host */
   root: string;
   source: Source;
-  env: Record<string, string>;
   /** Opt in to a read-only root filesystem with a tmpfs /tmp */
   hardened: boolean;
   /** Deep-merged into the generated compose service */
@@ -81,13 +80,16 @@ export function parseConfig(raw: unknown, dir: string): Config {
     "build",
     "image",
     "static",
-    "env",
     "hardened",
     "compose",
     "caddy",
   ]);
   for (const key of Object.keys(obj)) {
-    if (!known.has(key)) {
+    if (key === "env") {
+      errors.push(
+        "[env] is no longer supported: keep environment variables on the server with `portal env set`",
+      );
+    } else if (!known.has(key)) {
       errors.push(`unknown key "${key}"`);
     }
   }
@@ -157,8 +159,6 @@ export function parseConfig(raw: unknown, dir: string): Config {
     errors.push("root must be a string");
   }
 
-  const env = parseStringMap(obj.env, "env", errors);
-
   const hardened = obj.hardened ?? false;
   if (typeof hardened !== "boolean") {
     errors.push("hardened must be true or false");
@@ -204,7 +204,6 @@ export function parseConfig(raw: unknown, dir: string): Config {
     host: host as string,
     root: root as string,
     source: source!,
-    env,
     hardened: hardened as boolean,
     compose: compose as Record<string, unknown>,
     caddyExtra,
@@ -330,6 +329,13 @@ function checkComposeOverrides(
     errors.push(
       "compose.network_mode is not allowed: services must stay on the server network",
     );
+  }
+  for (const key of ["environment", "env_file"]) {
+    if (key in compose) {
+      errors.push(
+        `compose.${key} is not allowed: keep environment variables on the server with \`portal env set\``,
+      );
+    }
   }
   for (const key of ["image", "build", "container_name"]) {
     if (key in compose) {
