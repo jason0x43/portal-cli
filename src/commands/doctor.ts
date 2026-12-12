@@ -42,7 +42,14 @@ import {
   latestRelease,
 } from "../install.ts";
 import { q, Remote, run } from "../remote.ts";
-import { containerNetworks, isDisabled, serviceNetworks, sitePath } from "../server.ts";
+import {
+  containerNetworks,
+  hasDataAccess,
+  isDisabled,
+  remappedServiceUid,
+  serviceNetworks,
+  sitePath,
+} from "../server.ts";
 import { cyan, dim, done, green, red, warn, yellow } from "../ui.ts";
 import { ACTION_REPO, ACTION_REQUIRED_INPUTS, actionSteps, updateActionRef } from "../workflow.ts";
 
@@ -556,6 +563,21 @@ async function checkService(
       );
     } else if (networks.includes(serviceNetwork(name))) {
       report.ok(`on its own network, ${serviceNetwork(name)}`);
+    }
+  }
+
+  // With userns-remap, the service runs as a host uid that doesn't own data/
+  if (config.source.kind !== "static" && (await remote.exists(`services/${name}/data`))) {
+    const uid = await remappedServiceUid(remote);
+    if (uid !== undefined) {
+      if (await hasDataAccess(remote, name, uid)) {
+        report.ok(`runs as host uid ${uid}, which can write services/${name}/data`);
+      } else {
+        report.fail(
+          `runs as host uid ${uid}, which can't write services/${name}/data`,
+          "the next deploy adds an ACL for it",
+        );
+      }
     }
   }
 

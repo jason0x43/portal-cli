@@ -16,6 +16,7 @@ import {
   DeployError,
   disabledPath,
   ensureServiceNetwork,
+  grantDataAccess,
   isDisabled,
   recreateService,
   sitePath,
@@ -118,6 +119,10 @@ async function deployContainer(
   }
   if (config.source.kind !== "static") {
     await remote.exec(`mkdir -p ${q(`services/${name}/data`)}`);
+    const dataProblem = await grantDataAccess(remote, name);
+    if (dataProblem) {
+      warn(dataProblem);
+    }
   }
 
   // The service's own network, with Caddy on it, before the service starts

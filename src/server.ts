@@ -167,6 +167,78 @@ async function pollService(
   return state;
 }
 
+// ---------------------------------------------------------------- user namespaces
+
+/** The uid services run as inside their containers (see DEFAULT_USER) */
+export const CONTAINER_UID = 1000;
+
+/**
+ * The host uid that container uid 0 maps to when Docker runs with
+ * userns-remap, or undefined if it doesn't. Docker keeps a remapped
+ * daemon's storage in a directory named after the base, such as
+ * /var/lib/docker/165536.165536.
+ */
+export async function userNamespaceBase(remote: Remote): Promise<number | undefined> {
+  const result = await remote.exec(`docker info --format '{{.DockerRootDir}}'`, {
+    allowFail: true,
+  });
+  return remapBase(result.stdout.trim());
+}
+
+/** The uid base in a remapped Docker root dir, e.g. /var/lib/docker/165536.165536. */
+export function remapBase(rootDir: string): number | undefined {
+  const match = /\/(\d+)\.\d+$/.exec(rootDir);
+  return match ? Number(match[1]) : undefined;
+}
+
+/** The host uid a service's processes run as, if Docker remaps uids. */
+export async function remappedServiceUid(remote: Remote): Promise<number | undefined> {
+  const base = await userNamespaceBase(remote);
+  return base === undefined ? undefined : base + CONTAINER_UID;
+}
+
+/**
+ * With userns-remap, a service's processes aren't the host user that owns
+ * its data directory. Give their host uid access through ACLs on the
+ * directory, and default ACLs so files they create stay readable by the
+ * owner (for backups). Returns a problem to warn about, if any.
+ */
+export async function grantDataAccess(
+  remote: Remote,
+  name: string,
+): Promise<string | undefined> {
+  const uid = await remappedServiceUid(remote);
+  if (uid === undefined) {
+    return undefined;
+  }
+  const dir = q(`services/${name}/data`);
+  const result = await remote.exec(
+    [
+      `command -v setfacl >/dev/null || exit 3`,
+      `getfacl -p ${dir} 2>/dev/null | grep -q '^user:${uid}:rwx' && exit 0`,
+      `setfacl -m u:${uid}:rwx,d:u:${uid}:rwx,d:u:$(id -u):rwx ${dir}`,
+    ].join("\n"),
+    { allowFail: true },
+  );
+  if (result.code === 3) {
+    return `setfacl isn't installed on the server, so ${name} may not be able to write services/${name}/data (install the acl package)`;
+  }
+  if (result.code !== 0) {
+    return `couldn't give ${name} access to services/${name}/data: ${result.stderr.trim()}`;
+  }
+  return undefined;
+}
+
+/** Whether the service's processes can write its data directory. */
+export async function hasDataAccess(remote: Remote, name: string, uid: number): Promise<boolean> {
+  const dir = q(`services/${name}/data`);
+  const result = await remote.exec(
+    `[ "$(stat -c %u ${dir})" = ${uid} ] || getfacl -p ${dir} 2>/dev/null | grep -q '^user:${uid}:rwx'`,
+    { allowFail: true },
+  );
+  return result.code === 0;
+}
+
 // ---------------------------------------------------------------- networks
 
 /** Create the service's network if it doesn't exist yet. */

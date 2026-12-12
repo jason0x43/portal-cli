@@ -21,3 +21,11 @@ describe("server install", () => {
     expect(describeInstalled(installed)).toBe("commit abc1234");
   });
 });
+
+describe("userns-remap", () => {
+  test("reads the uid base from a remapped Docker root dir", async () => {
+    const { remapBase } = await import("../src/server.ts");
+    expect(remapBase("/var/lib/docker/165536.165536")).toBe(165536);
+    expect(remapBase("/var/lib/docker")).toBeUndefined();
+  });
+});

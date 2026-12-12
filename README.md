@@ -73,7 +73,7 @@ Every generated service:
 - runs as `1000:1000`, with `no-new-privileges` and all capabilities dropped
 - is attached only to its own `portal-<name>` network, which it shares with Caddy
 - is limited to 512MB of memory, 1 CPU and 256 processes. `[compose]` can raise or lower each limit with `mem_limit`, `cpus` and `pids_limit`.
-- mounts `services/<name>/data` at `/data`. The server's backup script snapshots SQLite files there automatically.
+- mounts `services/<name>/data` at `/data`. The server's backup script snapshots SQLite files there automatically. If Docker runs with `userns-remap`, the container's uid 1000 is a different uid on the host, so portal gives that uid access to `data/` with ACLs (the server needs the `acl` package). `data/` stays owned by the server user, and default ACLs keep files the service creates readable by it, for backups.
 - logs with Docker's `local` driver, which rotates and compresses them (5 files of 20MB). Read them with `portal logs`, or with `docker compose logs` in `services/<name>`.
 - gets the client's IP in the `X-Real-IP` header, taken from Cloudflare's `CF-Connecting-IP`. `X-Forwarded-For` only ever holds the tunnel's address.
 
@@ -152,7 +152,7 @@ portal doctor
   - **Pinned images:** the tag exists in its registry, and whether a newer one does.
   - **CI workflows:** steps in the repository's GitHub workflows that use the portal action are on its newest release tag, pass the required inputs and an existing `config`, and grant `packages: read` when they rely on the job's token.
   - **Server:** ssh and Docker work, the server's portal-cli is on the newest release, caddy and cloudflared are running, the `server` network exists, Caddy is on every service's network, and `compose.override.yaml` lists them all.
-  - **Service:** no other site already routes its domains, the container is healthy and on its own network rather than `server`, the deployed image has base image name and digest labels, and its base image hasn't been rebuilt since.
+  - **Service:** no other site already routes its domains, the container is healthy and on its own network rather than `server`, its processes can write `data/` when Docker remaps uids, the deployed image has base image name and digest labels, and its base image hasn't been rebuilt since.
   - `--fix` adds or corrects the Dockerfile's base image label (see [Base images](#base-images)), and moves workflow steps on an older release of the portal action to the newest one. Steps on a branch or commit are left alone.
 
 These commands also work without a `portal.toml`, for example `portal status -s worthy`.
