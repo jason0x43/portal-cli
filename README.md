@@ -16,10 +16,12 @@ A project only needs a Dockerfile and a `portal.toml`. `portal deploy` takes car
 
 portal expects the server config directory (`~/server` by default) to contain:
 
-- a root `compose.yaml` that runs a `caddy` service and creates a network named `server`. Services join it as an external network, and Caddy reaches them by name.
+- a root `compose.yaml` that runs a `caddy` service on a network named `server`, which is where the tunnel reaches it
 - a `caddy/Caddyfile` that imports `caddy/sites/*.caddy`
 
-portal never edits the root `compose.yaml`. Everything it writes is generated, so a server config repo can gitignore `services/` and `caddy/sites/`.
+Each service gets its own network, `portal-<name>`, which portal creates. Caddy joins every service's network and reaches each service by name, but services can't reach each other. portal connects the running Caddy to a new service's network, and writes `compose.override.yaml` next to the root `compose.yaml`, so Caddy rejoins every network when it's recreated. Compose loads that file automatically.
+
+portal never edits the root `compose.yaml`. Everything it writes is generated, so a server config repo can gitignore `services/`, `caddy/sites/` and `compose.override.yaml`.
 
 ## Install
 
@@ -69,7 +71,8 @@ extra = "encode zstd gzip"        # extra directives in the site block
 Every generated service:
 
 - runs as `1000:1000`, with `no-new-privileges` and all capabilities dropped
-- is attached only to the `server` network
+- is attached only to its own `portal-<name>` network, which it shares with Caddy
+- is limited to 512MB of memory, 1 CPU and 256 processes. `[compose]` can raise or lower each limit with `mem_limit`, `cpus` and `pids_limit`.
 - mounts `services/<name>/data` at `/data`. The server's backup script snapshots SQLite files there automatically.
 - logs with Docker's `local` driver, which rotates and compresses them (5 files of 20MB). Read them with `portal logs`, or with `docker compose logs` in `services/<name>`.
 - gets the client's IP in the `X-Real-IP` header, taken from Cloudflare's `CF-Connecting-IP`. `X-Forwarded-For` only ever holds the tunnel's address.
@@ -146,8 +149,8 @@ portal doctor
   - **Local tools:** Docker and buildx are available to build with.
   - **Pinned images:** the tag exists in its registry, and whether a newer one does.
   - **CI workflows:** steps in the repository's GitHub workflows that use the portal action are on its newest release tag, pass the required inputs and an existing `config`, and grant `packages: read` when they rely on the job's token.
-  - **Server:** ssh and Docker work, caddy and cloudflared are running, and the `server` network exists.
-  - **Service:** no other site already routes its domains, the container is healthy, the deployed image has base image name and digest labels, and its base image hasn't been rebuilt since.
+  - **Server:** ssh and Docker work, caddy and cloudflared are running, the `server` network exists, Caddy is on every service's network, and `compose.override.yaml` lists them all.
+  - **Service:** no other site already routes its domains, the container is healthy and on its own network rather than `server`, the deployed image has base image name and digest labels, and its base image hasn't been rebuilt since.
   - `--fix` adds or corrects the Dockerfile's base image label (see [Base images](#base-images)), and moves workflow steps on an older release of the portal action to the newest one. Steps on a branch or commit are left alone.
 
 These commands also work without a `portal.toml`, for example `portal status -s worthy`.
@@ -246,7 +249,8 @@ These are the decisions behind the server layout. portal enforces most of them.
 
 - **Routes are kept separate from services.** Caddy mounts only `caddy/`, so routes live in `caddy/sites/<name>.caddy`, not in each service's directory. Mounting `services/` would let Caddy read every service's `.env` and data, and Caddy is the container that handles traffic from the internet. portal keeps the two files together logically: `deploy` and `remove` handle both, and `status` shows both.
 - **Caddy gets no Docker socket.** Routes are generated files, not container labels (the caddy-docker-proxy approach), because access to the socket is root-equivalent on the host.
-- **Services can't publish ports.** A published port is reachable from outside the Cloudflare tunnel, and Docker's port publishing also bypasses host firewall rules. Services are reachable only through Caddy on the `server` network.
+- **Services can't publish ports.** A published port is reachable from outside the Cloudflare tunnel, and Docker's port publishing also bypasses host firewall rules. Services are reachable only through Caddy.
+- **Services are isolated from each other.** Each is on its own network, shared only with Caddy, so a compromised service can't reach the others directly. It can still reach them through Caddy, by their public domains, as anyone can. Default resource limits keep one service from starving the rest.
 - **State is bind-mounted under the service directory.** Named volumes are rejected because they live outside the server config directory, where backups don't reach them. Everything a service stores is in `services/<name>/data`, where the backup script finds it, including its SQLite databases.
 - **Each service is its own compose project.** Deploys never edit the shared root `compose.yaml`, so they can't break the infrastructure or other services. Everything portal writes is generated from each project's `portal.toml`, so the server config repo only tracks hand-written infrastructure.
 - **Containers are always hardened.** They run as `1000:1000` (the owner of `data/`), with all capabilities dropped and `no-new-privileges`. `[compose]` is an allowlist, so a `portal.toml` can't undo any of this. That matters because CI deploys take the `portal.toml` from the app's repository.

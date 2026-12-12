@@ -3,8 +3,11 @@ import { dirname, join, relative, resolve } from "node:path";
 import {
   BASE_DIGEST_LABEL,
   BASE_IMAGE_LABEL,
+  CADDY_NETWORKS_PATH,
   imageRepo,
   NETWORK,
+  renderCaddyNetworks,
+  serviceNetwork,
   servicePath,
 } from "../compose.ts";
 import {
@@ -33,7 +36,7 @@ import {
   parseVersion,
 } from "../registry.ts";
 import { q, Remote, run } from "../remote.ts";
-import { isDisabled, sitePath } from "../server.ts";
+import { containerNetworks, isDisabled, serviceNetworks, sitePath } from "../server.ts";
 import { cyan, dim, done, green, red, warn, yellow } from "../ui.ts";
 import { ACTION_REPO, ACTION_REQUIRED_INPUTS, actionSteps, updateActionRef } from "../workflow.ts";
 
@@ -446,7 +449,31 @@ async function checkServer(report: Report, remote: Remote): Promise<boolean> {
     allowFail: true,
   });
   if (network.code !== 0) {
-    report.fail(`the ${NETWORK} network doesn't exist, so services can't join it`);
+    report.fail(`the ${NETWORK} network doesn't exist, so the tunnel can't reach Caddy`);
+  }
+
+  // Caddy has to be on every service's network to route to it, now and after
+  // it's recreated
+  const networks = await serviceNetworks(remote);
+  const caddy = (await remote.compose("ps -q caddy", { allowFail: true })).stdout.trim();
+  if (caddy) {
+    const joined = new Set(await containerNetworks(remote, caddy));
+    const missing = networks.filter((n) => !joined.has(n));
+    if (missing.length > 0) {
+      report.fail(
+        `Caddy isn't on ${missing.join(", ")}, so those services can't be reached`,
+        "redeploying a service reconnects Caddy",
+      );
+    } else if (networks.length > 0) {
+      report.ok(`Caddy is on all ${networks.length} service networks`);
+    }
+  }
+  const override = await remote.readFile(CADDY_NETWORKS_PATH);
+  if (override !== (networks.length > 0 ? renderCaddyNetworks(networks) : undefined)) {
+    report.warn(
+      `${CADDY_NETWORKS_PATH} doesn't list the service networks, so a recreated Caddy wouldn't join them all`,
+      "redeploying a service rewrites it",
+    );
   }
   return true;
 }
@@ -495,6 +522,18 @@ async function checkService(
     report.ok(state);
   } else {
     report.warn(`container is ${state || "missing"}`, "see `portal status` and `portal logs`");
+  }
+
+  if (state) {
+    const networks = await containerNetworks(remote, name);
+    if (networks.includes(NETWORK)) {
+      report.warn(
+        `on the shared ${NETWORK} network, where other services can reach it`,
+        "redeploy to move it to its own network",
+      );
+    } else if (networks.includes(serviceNetwork(name))) {
+      report.ok(`on its own network, ${serviceNetwork(name)}`);
+    }
   }
 
   // Pinned images are checked by their own version, and a project without a

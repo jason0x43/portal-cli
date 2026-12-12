@@ -7,7 +7,13 @@ import {
   loadConfig,
   type Config,
 } from "./config.ts";
-import { servicePath } from "./compose.ts";
+import {
+  CADDY_NETWORKS_PATH,
+  renderCaddyNetworks,
+  SERVICE_NETWORK_LABEL,
+  serviceNetwork,
+  servicePath,
+} from "./compose.ts";
 import { q, Remote, type RunOptions, type RunResult } from "./remote.ts";
 import { dim, spin } from "./ui.ts";
 
@@ -159,6 +165,80 @@ async function pollService(
     await Bun.sleep(1000);
   }
   return state;
+}
+
+// ---------------------------------------------------------------- networks
+
+/** Create the service's network if it doesn't exist yet. */
+export async function ensureServiceNetwork(remote: Remote, name: string): Promise<void> {
+  const network = serviceNetwork(name);
+  await remote.exec(
+    `docker network inspect ${q(network)} >/dev/null 2>&1 || docker network create --label ${q(`${SERVICE_NETWORK_LABEL}=${name}`)} ${q(network)} >/dev/null`,
+  );
+}
+
+/** The service networks portal has created, sorted. */
+export async function serviceNetworks(remote: Remote): Promise<string[]> {
+  const result = await remote.exec(
+    `docker network ls --filter ${q(`label=${SERVICE_NETWORK_LABEL}`)} --format '{{.Name}}'`,
+  );
+  return result.stdout.split("\n").filter(Boolean).sort();
+}
+
+/** The running Caddy container's id, or undefined if there isn't one. */
+async function caddyContainer(remote: Remote): Promise<string | undefined> {
+  const result = await remote.compose("ps -q caddy", { allowFail: true });
+  return result.stdout.trim().split("\n")[0] || undefined;
+}
+
+/** The networks a container is connected to. */
+export async function containerNetworks(remote: Remote, container: string): Promise<string[]> {
+  const result = await remote.exec(
+    `docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' ${q(container)}`,
+    { allowFail: true },
+  );
+  return result.stdout.split("\n").filter(Boolean);
+}
+
+/**
+ * Bring Caddy in line with the service networks: rewrite the root project's
+ * compose.override.yaml so a recreated Caddy joins them all, and connect the
+ * running Caddy to any it isn't on yet, so it needn't be recreated. Returns
+ * a problem to warn about, if Caddy couldn't be connected.
+ */
+export async function syncCaddyNetworks(remote: Remote): Promise<string | undefined> {
+  const networks = await serviceNetworks(remote);
+  const content = networks.length > 0 ? renderCaddyNetworks(networks) : undefined;
+  if ((await remote.readFile(CADDY_NETWORKS_PATH)) !== content) {
+    if (content === undefined) {
+      await remote.removeFile(CADDY_NETWORKS_PATH);
+    } else {
+      await remote.writeFile(CADDY_NETWORKS_PATH, content);
+    }
+  }
+
+  const caddy = await caddyContainer(remote);
+  if (!caddy) {
+    return "Caddy isn't running, so it couldn't join the service's network; it joins when it starts";
+  }
+  const joined = new Set(await containerNetworks(remote, caddy));
+  for (const network of networks.filter((n) => !joined.has(n))) {
+    await remote.exec(`docker network connect ${q(network)} ${q(caddy)}`);
+  }
+  return undefined;
+}
+
+/** Disconnect Caddy from the service's network and remove it. */
+export async function removeServiceNetwork(remote: Remote, name: string): Promise<void> {
+  const network = serviceNetwork(name);
+  const caddy = await caddyContainer(remote);
+  if (caddy) {
+    await remote.exec(`docker network disconnect ${q(network)} ${q(caddy)}`, {
+      allowFail: true,
+    });
+  }
+  await remote.exec(`docker network rm ${q(network)} >/dev/null 2>&1 || true`);
+  await syncCaddyNetworks(remote);
 }
 
 /**

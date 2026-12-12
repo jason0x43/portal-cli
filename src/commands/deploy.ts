@@ -15,9 +15,11 @@ import { q, Remote } from "../remote.ts";
 import {
   DeployError,
   disabledPath,
+  ensureServiceNetwork,
   isDisabled,
   recreateService,
   sitePath,
+  syncCaddyNetworks,
   updateSite,
 } from "../server.ts";
 import { bold, dim, done, step, warn } from "../ui.ts";
@@ -116,6 +118,13 @@ async function deployContainer(
   }
   if (config.source.kind !== "static") {
     await remote.exec(`mkdir -p ${q(`services/${name}/data`)}`);
+  }
+
+  // The service's own network, with Caddy on it, before the service starts
+  await ensureServiceNetwork(remote, name);
+  const caddyProblem = await syncCaddyNetworks(remote);
+  if (caddyProblem) {
+    warn(caddyProblem);
   }
 
   // A disabled service gets the new version but stays stopped until `enable`

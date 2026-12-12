@@ -8,6 +8,7 @@ import {
   envPath,
   isDisabled,
   recreateService,
+  removeServiceNetwork,
   serviceCompose,
   sitePath,
   updateSite,
@@ -304,6 +305,7 @@ export async function remove(
   if (isService) {
     step(`stopping ${name}`);
     await serviceCompose(remote, name, "down", { inherit: true });
+    await removeServiceNetwork(remote, name);
     await remote.removeFile(servicePath(name));
     await remote.exec(
       `docker image ls ${q(imageRepo(name))} --format '{{.Repository}}:{{.Tag}}' | xargs -r docker image rm`,
