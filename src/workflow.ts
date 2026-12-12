@@ -19,6 +19,15 @@ export interface ActionStep {
    * repository's default applies.
    */
   readsPackages?: boolean;
+  /** Whether the job can request a GitHub OIDC token, which joining a tailnet needs */
+  hasIdToken: boolean;
+}
+
+function hasIdToken(permissions: unknown): boolean {
+  if (typeof permissions === "string") {
+    return permissions === "write-all";
+  }
+  return isRecord(permissions) && permissions["id-token"] === "write";
 }
 
 function readsPackages(permissions: unknown): boolean | undefined {
@@ -58,6 +67,7 @@ export function actionSteps(text: string): ActionStep[] {
         ref,
         inputs: isRecord(step.with) ? step.with : {},
         readsPackages: readsPackages(body.permissions ?? doc.permissions),
+        hasIdToken: hasIdToken(body.permissions ?? doc.permissions),
       });
     }
   }

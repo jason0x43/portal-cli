@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { Command, InvalidArgumentError, Option } from "@commander-js/extra-typings";
+import { ciSetup } from "./commands/ci.ts";
 import { deploy } from "./commands/deploy.ts";
 import { doctor } from "./commands/doctor.ts";
 import { gate } from "./commands/gate.ts";
@@ -120,6 +121,30 @@ program
   .action(async (opts, cmd) => {
     const remote = await serverRemote(cmd.optsWithGlobals());
     return opts.rollback ? rollbackUpdate(remote) : update(remote);
+  });
+
+const ci = program
+  .command("ci")
+  .description("Set up CI deploys for the service");
+
+ci.command("setup")
+  .description(
+    "Give the project's GitHub repository what the portal action needs: a deploy key locked to this service, the secrets and variables, and a Tailscale federated identity",
+  )
+  .option("--repo <owner/name>", "the GitHub repository (default: the origin remote's)")
+  .option("--rotate-key", "replace the deploy key even if the server has one")
+  .option("--tag <tag>", "tag for the job's ephemeral tailnet node", "tag:ci")
+  .action(async (opts, cmd) => {
+    const globals = cmd.optsWithGlobals();
+    const config = await loadConfig(globals.config);
+    if (globals.host) config.host = globals.host;
+    if (globals.root) config.root = globals.root;
+    await ciSetup(config, {
+      repo: opts.repo,
+      rotateKey: opts.rotateKey,
+      tag: opts.tag,
+      configPath: globals.config,
+    });
   });
 
 program

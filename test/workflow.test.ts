@@ -27,6 +27,7 @@ jobs:
   deploy:
     permissions:
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - name: Deploy
@@ -43,8 +44,9 @@ jobs:
         ref: "v0.2.0",
         inputs: { image: "ghcr.io/owner/app:sha-abc" },
         readsPackages: true,
+        hasIdToken: true,
       },
-      { job: "deploy-other", ref: "main", inputs: {}, readsPackages: false },
+      { job: "deploy-other", ref: "main", inputs: {}, readsPackages: false, hasIdToken: false },
     ]);
   });
 

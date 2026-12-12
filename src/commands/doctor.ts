@@ -370,7 +370,7 @@ async function checkWorkflows(report: Report, config: Config, fix: boolean) {
     }
   }
 
-  for (const { file, job, ref, inputs, readsPackages } of uses) {
+  for (const { file, job, ref, inputs, readsPackages, hasIdToken } of uses) {
     const where = `${file} (${job})`;
     if (!parseVersion(ref)) {
       report.warn(
@@ -398,7 +398,17 @@ async function checkWorkflows(report: Report, config: Config, fix: boolean) {
     if (!configPath.includes("${{") && !existsSync(join(root, configPath))) {
       report.fail(`${where} deploys ${configPath}, which doesn't exist`);
     }
-    if (readsPackages === false && !("registry-token" in inputs)) {
+    if ("tailscale-client-id" in inputs) {
+      if (!hasIdToken) {
+        report.fail(
+          `${where} joins the tailnet but doesn't grant \`id-token: write\`, so it can't get the OIDC token Tailscale needs`,
+        );
+      }
+      if (!("tailscale-audience" in inputs)) {
+        report.fail(`${where} sets tailscale-client-id without tailscale-audience`);
+      }
+    }
+        if (readsPackages === false && !("registry-token" in inputs)) {
       report.fail(
         `${where} doesn't grant \`packages: read\`, so the server can't pull the image with the job's token`,
       );

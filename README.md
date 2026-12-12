@@ -213,6 +213,8 @@ This repo is also a GitHub Action. A workflow builds and pushes its image as usu
     known-hosts: ${{ secrets.DEPLOY_HOST_KEY }}
 ```
 
+`portal ci setup`, run in the project after its first `portal deploy`, does the rest of the setup (see below).
+
 The action sends the image reference, the `portal.toml` and the registry login over ssh, and nothing else. portal runs on the server, as the key's forced command, so the CI key can deploy its one service and do nothing else:
 
 ```
@@ -244,6 +246,45 @@ To record the base image's digest the way `portal deploy` does (see [Base images
 ```
 
 `portal doctor --fix` moves both actions to the newest release.
+
+#### A server reachable only over Tailscale
+
+If the server's ssh is only on a tailnet, the job joins it first. Give the action a Tailscale [federated identity](https://tailscale.com/docs/features/workload-identity-federation): the job trades its GitHub OIDC token for an ephemeral node, so no Tailscale secret is stored in GitHub.
+
+```yaml
+permissions:
+  contents: read
+  packages: read
+  id-token: write # for the OIDC token
+steps:
+  # ...
+  - uses: jason0x43/portal-cli@v0.13.0
+    with:
+      # ...the inputs above, plus:
+      tailscale-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+      tailscale-audience: ${{ vars.TS_AUDIENCE }}
+```
+
+The node gets `tag:ci` (change it with `tailscale-tags`); the tailnet policy should let that tag reach only the server's port 22. `portal doctor` checks that a job joining the tailnet has `id-token: write`.
+
+#### `portal ci setup`
+
+Run in the project, after the service's first `portal deploy`, this gives the GitHub repository (the `origin` remote's, or `--repo owner/name`) everything the action reads:
+
+1. a deploy key, generated locally and installed on the server with the forced command above. It goes straight into the `DEPLOY_KEY` secret and isn't kept. An existing `ci-<name>` key is kept unless you pass `--rotate-key`.
+2. `DEPLOY_HOST` and `DEPLOY_USER`, from `ssh -G` for the server, so CI connects the way you do
+3. `DEPLOY_HOST_KEY`, the server's host key, which must already be in your `known_hosts`
+4. a Tailscale federated identity for the default branch, created or updated through Tailscale's API, and its `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE`. The subject is built from the repository's OIDC settings, so it matches repositories that use GitHub's immutable subjects (`repo:owner@id/name@id:…`) as well as older ones.
+
+Step 4 needs a Tailscale OAuth client with the `federated_keys` scope (Settings → Trust credentials), in `TS_API_CLIENT_ID` and `TS_API_CLIENT_SECRET`. Keep it in a password manager and pass it for the one command, for example with 1Password:
+
+```sh
+TS_API_CLIENT_ID=op://Private/Tailscale\ portal/username \
+TS_API_CLIENT_SECRET=op://Private/Tailscale\ portal/credential \
+  op run -- portal ci setup
+```
+
+Without them, steps 1 to 3 still run. Running it again is safe: it fixes what's missing or stale and leaves the rest.
 
 ## Design notes
 

@@ -33,10 +33,34 @@ inputs:
   timeout:
     description: Seconds to wait for the container to come up
     default: "60"
+  tailscale-client-id:
+    description: >
+      Client ID of a Tailscale federated identity for this repository. When
+      set, the job joins the tailnet (as an ephemeral node) before deploying,
+      for a server whose ssh is reachable only there. The job needs
+      `id-token: write`. `portal ci setup` creates the identity.
+    default: ""
+  tailscale-audience:
+    description: Audience of that federated identity
+    default: ""
+  tailscale-tags:
+    description: Tags for the ephemeral node, as the federated identity allows
+    default: tag:ci
 
 runs:
   using: composite
   steps:
+    # Authenticated by the job's GitHub OIDC token, so no Tailscale secret is
+    # stored. Waits until the server answers on the tailnet.
+    - name: Join the tailnet
+      if: inputs.tailscale-client-id != ''
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.tailscale-client-id }}
+        audience: ${{ inputs.tailscale-audience }}
+        tags: ${{ inputs.tailscale-tags }}
+        ping: ${{ inputs.host }}
+
     # portal runs on the server, so nothing is installed here. The step sends
     # only the image reference, the portal.toml and the registry login.
     - name: Deploy
