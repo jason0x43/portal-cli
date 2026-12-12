@@ -112,6 +112,7 @@ portal ls
 portal outdated
 portal update
 portal update --rollback
+portal upgrade-server
 portal status
 portal logs -f
 portal restart
@@ -133,6 +134,7 @@ portal doctor
   - **Checking first:** `outdated` shows what an update would pull.
   - **Later rollback:** the images an update replaced are kept as `<image>:<tag>-previous`, and `portal update --rollback` switches back to them for problems noticed after the update finished.
   - **Services aren't touched.** CI redeploys registry-built apps, and locally built services pick up base image fixes when you `portal deploy` them, so `update` lists any enabled service that was last deployed more than 30 days ago, unless it can check the image's base digest (see [Base images](#base-images)). For services pinned to a versioned `image` (such as `ghcr.io/atuinsh/atuin:18.23.0`), it asks the registry for newer tags of the same form instead and lists any it finds, since redeploying a pinned image gets the same image again. It never changes the pin. This check needs the service to have been deployed by a portal version that records its image, and it only works for public images. Built images are checked the same way against the base image they name, and against the digest that base had when they were built (see [Base images](#base-images)).
+- `upgrade-server` moves the server's own copy of portal-cli, in `~/portal-cli`, to the newest release. `portal upgrade-server v0.11.0` picks a specific one. CI deploys run that copy (see [CI](#ci)), so a new release reaches them only after this. It refuses a checkout with local changes, and if installing the new version's dependencies fails, it puts the previous version back.
 - `status` shows the container, deployed image tags and route.
 - `logs -f` follows the logs.
 - `restart` restarts the container.
@@ -149,7 +151,7 @@ portal doctor
   - **Local tools:** Docker and buildx are available to build with.
   - **Pinned images:** the tag exists in its registry, and whether a newer one does.
   - **CI workflows:** steps in the repository's GitHub workflows that use the portal action are on its newest release tag, pass the required inputs and an existing `config`, and grant `packages: read` when they rely on the job's token.
-  - **Server:** ssh and Docker work, caddy and cloudflared are running, the `server` network exists, Caddy is on every service's network, and `compose.override.yaml` lists them all.
+  - **Server:** ssh and Docker work, the server's portal-cli is on the newest release, caddy and cloudflared are running, the `server` network exists, Caddy is on every service's network, and `compose.override.yaml` lists them all.
   - **Service:** no other site already routes its domains, the container is healthy and on its own network rather than `server`, the deployed image has base image name and digest labels, and its base image hasn't been rebuilt since.
   - `--fix` adds or corrects the Dockerfile's base image label (see [Base images](#base-images)), and moves workflow steps on an older release of the portal action to the newest one. Steps on a branch or commit are left alone.
 

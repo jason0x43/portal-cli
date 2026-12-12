@@ -35,6 +35,12 @@ import {
   newestTag,
   parseVersion,
 } from "../registry.ts";
+import {
+  describeInstalled,
+  installedVersion,
+  isOutdated,
+  latestRelease,
+} from "../install.ts";
 import { q, Remote, run } from "../remote.ts";
 import { containerNetworks, isDisabled, serviceNetworks, sitePath } from "../server.ts";
 import { cyan, dim, done, green, red, warn, yellow } from "../ui.ts";
@@ -316,18 +322,6 @@ function workflowRoot(dir: string): string | undefined {
   }
 }
 
-/** The newest version tag of portal's action on GitHub. */
-async function latestActionTag(): Promise<string | undefined> {
-  const response = await fetch(
-    `https://api.github.com/repos/${ACTION_REPO}/tags?per_page=100`,
-    { signal: AbortSignal.timeout(15_000) },
-  );
-  if (!response.ok) {
-    throw new Error(`GitHub returned ${response.status}`);
-  }
-  const tags = ((await response.json()) as { name: string }[]).map((t) => t.name);
-  return newestTag("v0.0.0", tags);
-}
 
 /** Check the CI workflows that deploy with portal's action. */
 async function checkWorkflows(report: Report, config: Config, fix: boolean) {
@@ -353,7 +347,7 @@ async function checkWorkflows(report: Report, config: Config, fix: boolean) {
   report.section("CI workflows");
   let latest: string | undefined;
   try {
-    latest = await latestActionTag();
+    latest = await latestRelease();
   } catch (err) {
     report.warn(`couldn't look up the newest portal action: ${(err as Error).message}`);
   }
@@ -405,6 +399,33 @@ async function checkWorkflows(report: Report, config: Config, fix: boolean) {
   }
 }
 
+/** Whether the server's own portal-cli, which CI deploys run, is current. */
+async function checkServerInstall(report: Report, remote: Remote) {
+  const installed = await installedVersion(remote);
+  if (!installed) {
+    report.warn(
+      "portal-cli isn't installed in ~/portal-cli on the server, so CI deploys and the update timer can't run",
+    );
+    return;
+  }
+  const current = describeInstalled(installed);
+  let latest: string | undefined;
+  try {
+    latest = await latestRelease();
+  } catch (err) {
+    report.warn(`server has portal-cli ${current}; couldn't check for a newer release: ${(err as Error).message}`);
+    return;
+  }
+  if (latest && isOutdated(installed, latest)) {
+    report.warn(
+      `server has portal-cli ${current}, but ${latest} is out`,
+      "`portal upgrade-server` installs it",
+    );
+  } else {
+    report.ok(`server has portal-cli ${current}`);
+  }
+}
+
 /** Returns false if the server can't be used, so service checks are skipped. */
 async function checkServer(report: Report, remote: Remote): Promise<boolean> {
   report.section(`server ${dim(`(${remote.host}:${remote.root})`)}`);
@@ -425,6 +446,8 @@ async function checkServer(report: Report, remote: Remote): Promise<boolean> {
     return false;
   }
   report.ok(`docker ${docker.stdout.trim()}`);
+
+  await checkServerInstall(report, remote);
 
   const ps = await remote.compose("ps --all --format '{{.Service}}\t{{.State}}'", {
     allowFail: true,

@@ -6,6 +6,7 @@ import { gate } from "./commands/gate.ts";
 import { init } from "./commands/init.ts";
 import { labels } from "./commands/labels.ts";
 import { outdated, rollbackUpdate, update } from "./commands/update.ts";
+import { upgradeServer } from "./commands/upgrade.ts";
 import {
   disable,
   enable,
@@ -120,6 +121,14 @@ program
     const remote = await serverRemote(cmd.optsWithGlobals());
     return opts.rollback ? rollbackUpdate(remote) : update(remote);
   });
+
+program
+  .command("upgrade-server")
+  .description("Move the server's portal-cli (which CI deploys run) to the newest release")
+  .argument("[tag]", "a specific release instead, e.g. v0.11.0")
+  .action(async (tag, _opts, cmd) =>
+    upgradeServer(await serverRemote(cmd.optsWithGlobals()), { version: tag }),
+  );
 
 program
   .command("deploy")
