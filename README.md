@@ -74,7 +74,7 @@ Every generated service:
 - logs with Docker's `local` driver, which rotates and compresses them (5 files of 20MB). Read them with `portal logs`, or with `docker compose logs` in `services/<name>`.
 - gets the client's IP in the `X-Real-IP` header, taken from Cloudflare's `CF-Connecting-IP`. `X-Forwarded-For` only ever holds the tunnel's address.
 
-`[compose]` can't publish ports, use named volumes, mount paths outside the service directory, or set `environment` or `env_file`. `portal.toml` validation rejects those settings.
+`[compose]` can set only `command`, `entrypoint`, `working_dir`, `healthcheck`, `init`, `stop_signal`, `stop_grace_period`, `read_only` (only `true`), `tmpfs`, `volumes`, `labels` and the resource limits (`mem_limit`, `mem_reservation`, `memswap_limit`, `cpus`, `pids_limit`, `shm_size`). Volumes must be bind mounts inside the service directory (`./...`, without `..`), and labels can't start with `portal.` or `com.docker.`. Everything else is rejected: ports, named volumes, `environment` and `env_file`, and anything that would loosen the container's hardening, such as `user`, `cap_add`, `privileged` or `security_opt`.
 
 ### Environment variables
 
@@ -208,11 +208,19 @@ This repo is also a GitHub Action. A workflow builds and pushes its image as usu
     known-hosts: ${{ secrets.DEPLOY_HOST_KEY }}
 ```
 
-The action:
+The action sends the image reference, the `portal.toml` and the registry login over ssh, and nothing else. portal runs on the server, as the key's forced command, so the CI key can deploy its one service and do nothing else:
 
-1. installs Bun and runs portal from source at the referenced tag
-2. sets up ssh with the given key and `known_hosts`
-3. runs `portal deploy --image`
+```
+restrict,command="/home/debian/.bun/bin/bun /home/debian/portal-cli/src/cli.ts gate --service app" ssh-ed25519 AAAA… ci-app
+```
+
+Give each repository its own key, with its own service name in that line. `portal gate`:
+
+1. accepts only `deploy <image> [--timeout <seconds>]` as the ssh command, and a JSON object with the `portal.toml` text and registry login on stdin
+2. refuses a `portal.toml` for any other service, or for a static site
+3. validates it like any deploy, so `[compose]` can't loosen the container's hardening (see [Usage](#usage))
+4. refuses to change the service's Caddy route: its domains, port and `[caddy] extra` must match what's deployed. Route changes, and a service's first deploy, are done with `portal deploy` from your own machine.
+5. runs `portal deploy --image` on the server
 
 The server logs in to the registry with the job's `GITHUB_TOKEN` and logs out once the pull is done. The token needs `packages: read`.
 
@@ -241,7 +249,8 @@ These are the decisions behind the server layout. portal enforces most of them.
 - **Services can't publish ports.** A published port is reachable from outside the Cloudflare tunnel, and Docker's port publishing also bypasses host firewall rules. Services are reachable only through Caddy on the `server` network.
 - **State is bind-mounted under the service directory.** Named volumes are rejected because they live outside the server config directory, where backups don't reach them. Everything a service stores is in `services/<name>/data`, where the backup script finds it, including its SQLite databases.
 - **Each service is its own compose project.** Deploys never edit the shared root `compose.yaml`, so they can't break the infrastructure or other services. Everything portal writes is generated from each project's `portal.toml`, so the server config repo only tracks hand-written infrastructure.
-- **Containers are hardened by default.** They run as `1000:1000` (the owner of `data/`), with all capabilities dropped and `no-new-privileges`. Overriding any of this means setting it explicitly in `[compose]`.
+- **Containers are always hardened.** They run as `1000:1000` (the owner of `data/`), with all capabilities dropped and `no-new-privileges`. `[compose]` is an allowlist, so a `portal.toml` can't undo any of this. That matters because CI deploys take the `portal.toml` from the app's repository.
+- **CI keys can only deploy.** A CI key's forced command is `portal gate`, which runs on the server and deploys one service, without changing its route. A leaked CI key can't run commands on the server or take over another service's domains.
 - **Static sites are containers.** Content is baked into a static-web-server image, so a static site deploys, rolls back and is removed like any other service. It's served with `no-cache` by default, because static-web-server's defaults (a day for HTML, a year for JS and CSS) would hide new deploys from returning visitors.
 
 ## Development

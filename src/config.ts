@@ -312,14 +312,45 @@ function parseStringMap(
 }
 
 /**
+ * The only keys [compose] can set. Everything else is rejected, so a
+ * portal.toml can't undo the container's hardening (its user, capabilities,
+ * no-new-privileges, privileged mode, devices, host namespaces) or the
+ * server's invariants. This matters most for deploys from CI, where the
+ * portal.toml comes from the app's repository.
+ */
+export const COMPOSE_KEYS = [
+  "command",
+  "entrypoint",
+  "working_dir",
+  "healthcheck",
+  "init",
+  "stop_signal",
+  "stop_grace_period",
+  "read_only",
+  "tmpfs",
+  "volumes",
+  "labels",
+  "mem_limit",
+  "mem_reservation",
+  "memswap_limit",
+  "cpus",
+  "pids_limit",
+  "shm_size",
+];
+
+/** Label prefixes that belong to portal and compose, not to the service */
+const RESERVED_LABEL_PREFIXES = ["portal.", "com.docker."];
+
+/**
  * Reject compose overrides that would break the server's invariants: services
- * are only reachable through the tunnel, and all state lives under the service
- * directory where backups can find it.
+ * are only reachable through the tunnel, run hardened, and keep all state
+ * under the service directory where backups can find it.
  */
 function checkComposeOverrides(
   compose: Record<string, unknown>,
   errors: string[],
 ) {
+  // Specific reasons for the settings people reach for most
   if ("ports" in compose) {
     errors.push(
       "compose.ports is not allowed: published ports bypass the Cloudflare tunnel and the host firewall",
@@ -337,26 +368,69 @@ function checkComposeOverrides(
       );
     }
   }
-  for (const key of ["image", "build", "container_name"]) {
+  const managed = [
+    "image",
+    "build",
+    "container_name",
+    "user",
+    "cap_drop",
+    "security_opt",
+    "networks",
+    "restart",
+    "logging",
+    "pull_policy",
+  ];
+  for (const key of managed) {
     if (key in compose) {
       errors.push(`compose.${key} is managed by portal and can't be set`);
     }
   }
+  const explained = new Set([
+    "ports",
+    "network_mode",
+    "environment",
+    "env_file",
+    ...managed,
+  ]);
+  for (const key of Object.keys(compose)) {
+    if (!explained.has(key) && !COMPOSE_KEYS.includes(key)) {
+      errors.push(
+        `compose.${key} is not allowed; [compose] can set only ${COMPOSE_KEYS.join(", ")}`,
+      );
+    }
+  }
+
+  if ("read_only" in compose && compose.read_only !== true) {
+    errors.push(
+      "compose.read_only can only be true (use `hardened = true` for a read-only root filesystem with a tmpfs /tmp)",
+    );
+  }
+
+  if ("labels" in compose) {
+    const labels = compose.labels;
+    const keys = isRecord(labels)
+      ? Object.keys(labels)
+      : Array.isArray(labels)
+        ? labels.map((l) => String(l).split("=")[0]!)
+        : undefined;
+    if (keys === undefined) {
+      errors.push("compose.labels must be a table or an array");
+    } else {
+      for (const key of keys) {
+        if (RESERVED_LABEL_PREFIXES.some((p) => key.startsWith(p))) {
+          errors.push(`compose.labels can't set ${key}, which belongs to portal or compose`);
+        }
+      }
+    }
+  }
+
   if ("volumes" in compose) {
     const volumes = compose.volumes;
     if (!Array.isArray(volumes)) {
       errors.push("compose.volumes must be an array");
     } else {
       for (const v of volumes) {
-        const source =
-          typeof v === "string"
-            ? v.split(":")[0]
-            : isRecord(v)
-              ? v.type === "tmpfs"
-                ? "./"
-                : v.source
-              : undefined;
-        if (typeof source !== "string" || !source.startsWith("./")) {
+        if (!isServiceDirMount(v)) {
           errors.push(
             `compose.volumes entry ${JSON.stringify(v)} must be a bind mount under the service dir (./...); named volumes aren't backed up`,
           );
@@ -364,6 +438,30 @@ function checkComposeOverrides(
       }
     }
   }
+}
+
+/**
+ * Whether a compose volume entry is a bind mount inside the service directory
+ * (or a tmpfs). "./" alone isn't enough: "./../.." would escape it.
+ */
+function isServiceDirMount(entry: unknown): boolean {
+  let source: unknown;
+  if (typeof entry === "string") {
+    source = entry.split(":")[0];
+  } else if (isRecord(entry)) {
+    if (entry.type === "tmpfs") {
+      return true;
+    }
+    if (entry.type !== "bind") {
+      return false;
+    }
+    source = entry.source;
+  }
+  return (
+    typeof source === "string" &&
+    source.startsWith("./") &&
+    !source.split("/").includes("..")
+  );
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

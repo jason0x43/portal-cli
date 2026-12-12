@@ -1,5 +1,7 @@
 name: portal deploy
-description: Deploy a prebuilt image to the portal server with `portal deploy --image`.
+description: >
+  Deploy a prebuilt image to the portal server through a CI key that can only
+  deploy one service (`portal gate`).
 
 inputs:
   image:
@@ -15,7 +17,9 @@ inputs:
     description: ssh user on the server
     required: true
   ssh-key:
-    description: Private key for the ssh user
+    description: >
+      Private key for the ssh user. On the server, its authorized_keys line
+      must run `portal gate --service <name>` as a forced command.
     required: true
   known-hosts:
     description: known_hosts line(s) for the server, so its host key is verified
@@ -33,49 +37,29 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: oven-sh/setup-bun@v2
-      with:
-        bun-version: 1.4.3
-
-    - name: Install portal
-      shell: bash
-      working-directory: ${{ github.action_path }}
-      run: bun install --frozen-lockfile --production
-
-    - name: Configure ssh
+    # portal runs on the server, so nothing is installed here. The step sends
+    # only the image reference, the portal.toml and the registry login.
+    - name: Deploy
       shell: bash
       env:
         HOST: ${{ inputs.host }}
         SSH_USER: ${{ inputs.user }}
         SSH_KEY: ${{ inputs.ssh-key }}
         KNOWN_HOSTS: ${{ inputs.known-hosts }}
-      run: |
-        mkdir -p ~/.ssh
-        chmod 700 ~/.ssh
-        printf '%s\n' "$SSH_KEY" > ~/.ssh/portal-deploy.key
-        chmod 600 ~/.ssh/portal-deploy.key
-        printf '%s\n' "$KNOWN_HOSTS" >> ~/.ssh/known_hosts
-        cat >> ~/.ssh/config <<EOF
-        Host portal-deploy
-          HostName $HOST
-          User $SSH_USER
-          IdentityFile ~/.ssh/portal-deploy.key
-          IdentitiesOnly yes
-        EOF
-
-    - name: Deploy
-      shell: bash
-      env:
         IMAGE: ${{ inputs.image }}
         CONFIG: ${{ inputs.config }}
         TIMEOUT: ${{ inputs.timeout }}
-        PORTAL_REGISTRY_TOKEN: ${{ inputs.registry-token }}
         REGISTRY_USER: ${{ inputs.registry-user }}
-        NO_COLOR: "1"
-      run: >
-        bun "$GITHUB_ACTION_PATH/src/cli.ts" deploy
-        --config "$CONFIG"
-        --host portal-deploy
-        --image "$IMAGE"
-        --registry-user "$REGISTRY_USER"
-        --timeout "$TIMEOUT"
+        REGISTRY_TOKEN: ${{ inputs.registry-token }}
+      run: |
+        set -euo pipefail
+        mkdir -p ~/.ssh
+        chmod 700 ~/.ssh
+        trap 'rm -f ~/.ssh/portal-deploy.key' EXIT
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/portal-deploy.key
+        chmod 600 ~/.ssh/portal-deploy.key
+        printf '%s\n' "$KNOWN_HOSTS" >> ~/.ssh/known_hosts
+        jq -n --rawfile config "$CONFIG" --arg user "$REGISTRY_USER" --arg token "$REGISTRY_TOKEN" \
+          '{config: $config, registryUser: $user, registryToken: $token}' |
+          ssh -i ~/.ssh/portal-deploy.key -o IdentitiesOnly=yes -o BatchMode=yes \
+            "$SSH_USER@$HOST" "deploy $IMAGE --timeout $TIMEOUT"

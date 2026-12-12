@@ -2,6 +2,7 @@
 import { Command, InvalidArgumentError, Option } from "@commander-js/extra-typings";
 import { deploy } from "./commands/deploy.ts";
 import { doctor } from "./commands/doctor.ts";
+import { gate } from "./commands/gate.ts";
 import { init } from "./commands/init.ts";
 import { labels } from "./commands/labels.ts";
 import { outdated, rollbackUpdate, update } from "./commands/update.ts";
@@ -143,6 +144,24 @@ program
     if (host) config.host = host;
     if (root) config.root = root;
     return deploy(config, opts);
+  });
+
+program
+  .command("gate")
+  .description(
+    "Deploy from CI: the forced command for a CI key on the server (reads $SSH_ORIGINAL_COMMAND and JSON on stdin)",
+  )
+  .action(async (_opts, cmd) => {
+    const { service, root } = cmd.optsWithGlobals();
+    if (!service) {
+      throw new DeployError("gate needs --service, the one service this key deploys");
+    }
+    return gate({
+      service,
+      root,
+      command: process.env.SSH_ORIGINAL_COMMAND,
+      input: await Bun.stdin.text(),
+    });
   });
 
 program

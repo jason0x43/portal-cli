@@ -88,7 +88,7 @@ describe("renderService", () => {
         build: true,
         hardened: true,
         compose: {
-          user: "0:0",
+          mem_limit: "256m",
           volumes: ["./data:/data", "./uploads:/uploads"],
           healthcheck: { test: ["CMD", "true"] },
         },
@@ -96,7 +96,8 @@ describe("renderService", () => {
       "/p",
     );
     const service = parse(renderService(config)).services.app;
-    expect(service.user).toBe("0:0");
+    expect(service.mem_limit).toBe("256m");
+    expect(service.user).toBe("1000:1000");
     expect(service.volumes).toEqual(["./data:/data", "./uploads:/uploads"]);
     expect(service.healthcheck).toEqual({ test: ["CMD", "true"] });
     expect(service.read_only).toBe(true);

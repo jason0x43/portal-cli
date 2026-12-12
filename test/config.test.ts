@@ -154,9 +154,78 @@ describe("parseConfig", () => {
     expect(config.compose.volumes).toHaveLength(2);
   });
 
+  test("rejects paths that climb out of the service dir", () => {
+    const message = errorOf({
+      ...base,
+      compose: {
+        volumes: [
+          "./../../etc:/host-etc",
+          "./data/../../x:/x",
+          { type: "bind", source: "./../y", target: "/y" },
+          { type: "volume", source: "./z", target: "/z" },
+        ],
+      },
+    });
+    expect(message).toContain('"./../../etc:/host-etc"');
+    expect(message).toContain('"./data/../../x:/x"');
+    expect(message).toContain('"source":"./../y"');
+    expect(message).toContain('"type":"volume"');
+  });
+
   test("rejects fields portal manages", () => {
     expect(errorOf({ ...base, compose: { image: "nginx" } })).toContain(
       "compose.image is managed by portal",
     );
+    const message = errorOf({
+      ...base,
+      compose: { user: "0:0", cap_drop: [], security_opt: [] },
+    });
+    expect(message).toContain("compose.user is managed by portal");
+    expect(message).toContain("compose.cap_drop is managed by portal");
+    expect(message).toContain("compose.security_opt is managed by portal");
+  });
+
+  test("rejects anything that isn't on the allowlist", () => {
+    const message = errorOf({
+      ...base,
+      compose: {
+        privileged: true,
+        cap_add: ["SYS_ADMIN"],
+        devices: ["/dev/sda"],
+        pid: "host",
+        sysctls: { "net.ipv4.ip_forward": 1 },
+      },
+    });
+    for (const key of ["privileged", "cap_add", "devices", "pid", "sysctls"]) {
+      expect(message).toContain(`compose.${key} is not allowed`);
+    }
+  });
+
+  test("allows the settings services use", () => {
+    const config = parse({
+      compose: {
+        command: ["start"],
+        healthcheck: { test: ["CMD", "true"], interval: "30s" },
+        read_only: true,
+        tmpfs: ["/tmp"],
+        mem_limit: "512m",
+        pids_limit: 256,
+        labels: { "app.tier": "web" },
+      },
+    });
+    expect(Object.keys(config.compose)).toHaveLength(7);
+  });
+
+  test("rejects turning off read_only and reserved labels", () => {
+    const message = errorOf({
+      ...base,
+      compose: {
+        read_only: false,
+        labels: ["portal.image=evil", "com.docker.compose.project=other"],
+      },
+    });
+    expect(message).toContain("compose.read_only can only be true");
+    expect(message).toContain("can't set portal.image");
+    expect(message).toContain("can't set com.docker.compose.project");
   });
 });
