@@ -160,7 +160,7 @@ program
       service,
       root,
       command: process.env.SSH_ORIGINAL_COMMAND,
-      input: await Bun.stdin.text(),
+      readInput: () => Bun.stdin.text(),
     });
   });
 

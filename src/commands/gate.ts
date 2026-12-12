@@ -136,10 +136,13 @@ export async function gate(options: {
   service: string;
   root?: string;
   command: string | undefined;
-  input: string;
+  /** Reads stdin; called only once the command is allowed */
+  readInput: () => Promise<string>;
 }) {
+  // Check the command before reading stdin, so a refused command (or a login
+  // that sends no input) fails at once instead of waiting for EOF
   const command = parseGateCommand(options.command);
-  const input = parseGateInput(options.input);
+  const input = parseGateInput(await options.readInput());
   const config = gateConfig(input.config, options.service, options.root ?? DEFAULT_ROOT);
   await checkRoute(new Remote(config.host, config.root), config);
   await deploy(config, {
