@@ -77,6 +77,14 @@ class Report {
     console.error(`  ${green("✓")} ${message}`);
   }
 
+  /** Something worth knowing that isn't a problem */
+  info(message: string, hint?: string) {
+    console.error(`  ${cyan("·")} ${message}`);
+    if (hint) {
+      console.error(`    ${dim(hint)}`);
+    }
+  }
+
   warn(message: string, hint?: string) {
     this.warnings++;
     console.error(`  ${yellow("!")} ${message}`);
@@ -549,16 +557,24 @@ async function checkService(
     report.ok("not deployed yet");
     return;
   }
-  if (await isDisabled(remote, name)) {
-    report.warn("disabled", "`portal enable` starts it");
-  }
+  const disabled = await isDisabled(remote, name);
   const state = (
     await remote.exec(
       `docker inspect --format '{{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' ${q(name)}`,
       { allowFail: true },
     )
   ).stdout.trim();
-  if (state === "running" || state === "running (healthy)") {
+  if (disabled) {
+    // Stopped is what disabled means; running is what it shouldn't be
+    if (state.startsWith("running") || state.startsWith("restarting")) {
+      report.warn(
+        `disabled, but its container is ${state}`,
+        `stop it with \`docker stop ${name}\` on the server, or run \`portal enable\` if it should be running`,
+      );
+    } else {
+      report.info("disabled and stopped", "`portal enable` starts it");
+    }
+  } else if (state === "running" || state === "running (healthy)") {
     report.ok(state);
   } else {
     report.warn(`container is ${state || "missing"}`, "see `portal status` and `portal logs`");
